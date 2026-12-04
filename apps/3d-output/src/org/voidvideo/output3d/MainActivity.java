@@ -18,14 +18,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-/** Standalone preference UI. It never claims an unimplemented helper mode is active. */
+/** Global MVC output selection; the kernel applies it at the next session start. */
 public final class MainActivity extends Activity {
     private static final int FP = 101, VOID = 102;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private SharedPreferences preferences;
     private RadioGroup choices;
     private TextView saved, status;
-    private Button check;
+    private Button check, save;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -50,15 +50,13 @@ public final class MainActivity extends Activity {
         saved = text(savedLabel(mode), 16, 0xffa2e4d2);
         content.addView(saved);
         LinearLayout actions = new LinearLayout(this);
-        Button save = new Button(this);
-        save.setText("Save preference");
+        save = new Button(this);
+        save.setText("Apply selection");
         save.setEnabled(choices.getCheckedRadioButtonId() != -1);
         choices.setOnCheckedChangeListener((group, id) -> save.setEnabled(id == FP || id == VOID));
         save.setOnClickListener(v -> {
             String value = choices.getCheckedRadioButtonId() == VOID ? "void3d" : "frame_packing";
-            if (preferences.edit().putString("requested_mode", value).commit()) {
-                saved.setText(savedLabel(value));
-            } else saved.setText("Could not save the preference. Try again.");
+            runHelper(value);
         });
         actions.addView(save);
         check = new Button(this);
@@ -66,12 +64,13 @@ public final class MainActivity extends Activity {
         check.setOnClickListener(v -> checkHelper());
         actions.addView(check);
         content.addView(actions);
-        status = text("Not applied. This preview saves your preference only.\nThe helper still needs selectable Void3D output and its metadata marker.", 16, 0xffe6c58e);
+        status = text("Checking the current output selection…", 16, 0xffe6c58e);
         status.setPadding(0, dp(10), 0, 0);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(status);
         setContentView(scroll);
         choices.getChildAt(mode.equals("void3d") ? 1 : 0).requestFocus();
+        checkHelper();
     }
 
     private RadioButton option(int id, String name, String detail) {
@@ -94,42 +93,87 @@ public final class MainActivity extends Activity {
     }
 
     private static String savedLabel(String mode) {
-        if ("frame_packing".equals(mode)) return "Saved preference: HDMI frame packing · Not applied";
-        if ("void3d".equals(mode)) return "Saved preference: Void3D · Not applied";
+        if ("frame_packing".equals(mode)) return "Requested: HDMI frame packing";
+        if ("void3d".equals(mode)) return "Requested: Void3D";
         return "No output preference saved.";
     }
 
-    private void checkHelper() {
+    private void checkHelper() { runHelper(null); }
+
+    private void runHelper(String requested) {
+        // Only these two constants can enter the root command.
+        if (requested != null && !"void3d".equals(requested) && !"frame_packing".equals(requested)) return;
         check.setEnabled(false);
-        status.setText("Checking helper… Allow Magisk access if prompted on the TV.");
+        save.setEnabled(false);
+        choices.setEnabled(false);
+        status.setText("Checking output control… Allow Magisk access if prompted on the TV.");
         worker.execute(() -> {
             String result;
+            String selected = null;
             Process process = null;
             try {
-                // Fixed read-only command; no user text enters the root shell.
-                process = new ProcessBuilder("su", "-c",
-                    "test \"$(id -u)\" = 0 || exit 10; " +
-                    "test -d /sys/module/mvc3d || exit 11; " +
-                    "cat /sys/module/mvc3d/version").redirectErrorStream(true).start();
+                String command = "test \"$(id -u)\" = 0 || exit 10; " +
+                    "printf 'CONTROL_READY\\n'; test -d /sys/module/mvc3d || exit 11; " +
+                    "test -f /sys/module/mvc3d/parameters/output_mode || exit 14; ";
+                if (requested != null) {
+                    command += "printf '%s\\n' '" + requested + "' > /sys/module/mvc3d/parameters/output_mode || exit 12; " +
+                        "test \"$(cat /sys/module/mvc3d/parameters/output_mode)\" = '" + requested + "' || exit 15; " +
+                        "printf 'SELECTION_WRITTEN\\n'; test -d /data/adb/modules/firetv_passthrough || exit 13; " +
+                        "umask 077; printf '%s\\n' '" + requested + "' > /data/adb/modules/firetv_passthrough/mvc3d-output-mode.tmp || exit 13; " +
+                        "mv /data/adb/modules/firetv_passthrough/mvc3d-output-mode.tmp /data/adb/modules/firetv_passthrough/mvc3d-output-mode || exit 13; ";
+                }
+                command += "cat /sys/module/mvc3d/parameters/output_mode";
+                process = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
                 if (!process.waitFor(25, TimeUnit.SECONDS)) {
                     process.destroyForcibly();
-                    result = "Root check timed out. Allow Magisk access, then check again.\nNo output change was made.";
-                } else if (process.exitValue() == 0) {
-                    String version = readSmall(process.getInputStream()).trim();
-                    result = "MVC helper detected: " + version + "\nNot applied. Output switching is not implemented in this preview.";
-                } else if (process.exitValue() == 11) {
-                    result = "MVC helper is not loaded. Enable it in Fire TV AV and reboot.\nNo output change was made.";
+                    result = "The request timed out. Check the current selection before trying again.";
                 } else {
-                    result = "Root access failed. Allow 3D Output in Magisk, then check again.\nNo output change was made.";
+                    String response = readSmall(process.getInputStream());
+                    if (!response.startsWith("CONTROL_READY\n")) {
+                        result = "Magisk did not grant root access. No output change was confirmed.";
+                    } else if (process.exitValue() == 0) {
+                    String value = response.replace("CONTROL_READY\n", "").replace("SELECTION_WRITTEN\n", "").trim();
+                    if (!"void3d".equals(value) && !"frame_packing".equals(value)) {
+                        result = "The helper returned an invalid selection. Output state could not be verified.";
+                    } else {
+                        selected = value;
+                        result = "Selected: " + ("void3d".equals(value) ? "Void3D" : "HDMI frame packing") +
+                            "\nTakes effect when an MVC 3D playback session starts.";
+                    }
+                } else if (process.exitValue() == 11) {
+                    result = "The MVC helper is not loaded.";
+                } else if (process.exitValue() == 12) {
+                    result = "The kernel refused the change. Stop 3D playback, then try again.";
+                } else if (process.exitValue() == 13) {
+                    result = response.contains("SELECTION_WRITTEN\n")
+                        ? "The live selection changed, but saving the preference failed."
+                        : "The request failed before a selection change could be verified.";
+                } else if (process.exitValue() == 14) {
+                    result = "The installed helper does not support output selection.";
+                } else if (process.exitValue() == 15) {
+                    result = "The kernel selection did not match the request. Check the current selection.";
+                } else {
+                    result = "Output control failed. Check the current selection.";
+                }
                 }
             } catch (Exception error) {
-                result = "Could not check the helper. Check Magisk installation and access.\nNo output change was made.";
+                result = "Could not reach output control. Check Magisk access and the current selection.";
             } finally {
                 if (process != null) process.destroy();
             }
-            final String message = result;
+            final String message = result, actual = selected;
             runOnUiThread(() -> {
-                if (!isDestroyed()) { status.setText(message); check.setEnabled(true); }
+                if (!isDestroyed()) {
+                    if (actual != null) {
+                        preferences.edit().putString("requested_mode", actual).apply();
+                        choices.check("void3d".equals(actual) ? VOID : FP);
+                        saved.setText("Current selection: " + ("void3d".equals(actual) ? "Void3D" : "HDMI frame packing"));
+                    }
+                    status.setText(message);
+                    check.setEnabled(true);
+                    choices.setEnabled(true);
+                    save.setEnabled(choices.getCheckedRadioButtonId() != -1);
+                }
             });
         });
     }

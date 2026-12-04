@@ -1,13 +1,18 @@
-# Build the 3D Output preview
+# Build and use 3D Output
 
-This APK saves an output preference locally and checks the installed MVC helper through Magisk. **It does not switch output modes.** The existing helper has no global Void3D selector; its START ioctl accepts only 2D or frame packing. The display layout, marker, and global selector still need implementation before the APK can apply a choice.
+The experimental APK selects HDMI frame packing or Void3D through the rooted Cube's MVC helper. It has no third-party runtime libraries or network permission. It requires Magisk root access and a helper with `/sys/module/mvc3d/parameters/output_mode`.
 
 Use JDK 17 or newer, Android SDK platform 28, and Android build-tools 35.0.0:
 
 ```sh
 python3 build.py --tools /path/to/build-tools/35.0.0 --android-jar /path/to/platforms/android-28/android.jar
+adb install -r .build/3d-output-0.2-experimental.apk
 ```
 
-The build creates `.build/3d-output-0.1-preview.apk`, aligns it, signs it, and verifies its signature. It generates a local preview key under `local/` on the first build. Keep that key for subsequent updates. Build output and signing material are ignored by Git.
+The build aligns, signs, and verifies the APK. It creates a local signing key under `local/` on the first build. Retain that key for updates. Build output and keys are ignored by Git.
 
-Install with `adb install -r .build/3d-output-0.1-preview.apk`. Open **3D Output** from the launcher. **Save preference** stores only the requested mode. **Check helper** requests Magisk access and reads the module version; it makes no output changes.
+Open **3D Output**, allow Magisk access, choose a format, and select **Apply selection**. The app verifies the kernel value before reporting a change. It then saves the preference to `/data/adb/modules/firetv_passthrough/mvc3d-output-mode`. **Check helper** reads the current selection without changing it. A root denial is reported separately from a failure to save an already-applied selection.
+
+The kernel rejects selection changes during an MVC session. Stop playback before changing the selection. Restart persistence requires the matching PS7718 helper and updated `video/mvc3d-service.sh`; saving the file alone does not upgrade the boot-installed helper.
+
+Selecting Void3D does not add MVC decoding to a player. The player must feed the MVC helper. Felzy's MVC integration and end-to-end movie output are still unfinished.
