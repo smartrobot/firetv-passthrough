@@ -57,4 +57,38 @@ static inline unsigned int void3d_marker_white(const struct void3d_layout *layou
 	return (layout->marker[symbol / 8] >> (7 - symbol % 8)) & 1;
 }
 
+/*
+ * Render only the marker into CPU memory, in R,G,B,A byte order. The display
+ * owner must place this buffer at (1920,0), without scaling or filtering.
+ * Black/white are source-buffer codes, before any compositor colour conversion.
+ * The caller retains buffer ownership and performs the device-memory copy.
+ * Invalid bounds return -1 before writing anything; row padding is untouched.
+ */
+static inline int void3d_marker_rgba8(const struct void3d_layout *layout,
+				    unsigned char *pixels, unsigned long capacity,
+				    unsigned int stride, unsigned char black,
+				    unsigned char white)
+{
+	const unsigned int row_bytes = VOID3D_MARKER_WIDTH * 4;
+	unsigned int x, y;
+
+	if (!layout || !pixels || black >= white || stride < row_bytes ||
+	    capacity < row_bytes ||
+	    (capacity - row_bytes) / (VOID3D_MARKER_HEIGHT - 1) < stride)
+		return -1;
+	for (y = 0; y < VOID3D_MARKER_HEIGHT; y++) {
+		unsigned char *row = pixels + (unsigned long)y * stride;
+
+		for (x = 0; x < VOID3D_MARKER_WIDTH; x++) {
+			unsigned char value = void3d_marker_white(layout, x) ? white : black;
+
+			row[4 * x] = value;
+			row[4 * x + 1] = value;
+			row[4 * x + 2] = value;
+			row[4 * x + 3] = 255;
+		}
+	}
+	return 0;
+}
+
 #endif
