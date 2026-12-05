@@ -307,7 +307,12 @@ int mvc3d_display_take(void)
 		if (r) goto failed;
 	}
 	r = mvc3d_sys_write(SYS_MODE, disp.target);
-	if (r) goto failed;
+	/*
+	 * Packed output: the write must succeed. Frame packing: as before Void3D, its result is not used;
+	 * the frame packing hooks act on this mode set and mvc3d_fp_on below is the check.
+	 */
+	if (r && disp.packed) goto failed;
+	r = 0;
 	/* frame packing on: 3 s as always, up to 6 s for a slow mode set */
 	for (i = 0; i < 6; i++) {
 		msleep(1000);

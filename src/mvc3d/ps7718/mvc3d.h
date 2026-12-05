@@ -117,7 +117,7 @@
 #include <linux/amlogic/media/vout/vinfo.h>
 #include <linux/amlogic/media/vout/hdmi_tx21/hdmi_tx_module.h>
 
-#define MVC3D_MODULE_VERSION "2026.12.04.7-gazelle-output3d"
+#define MVC3D_MODULE_VERSION "2026.12.04.8-gazelle-output3d"
 
 enum mvc3d_output_mode { MVC3D_FRAME_PACKING, MVC3D_VOID3D, MVC3D_TAB, MVC3D_SBS };
 int mvc3d_output_mode(void);
