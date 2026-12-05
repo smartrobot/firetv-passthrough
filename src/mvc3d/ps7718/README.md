@@ -17,6 +17,8 @@ top of `mvc3d.h` and checked at load; on a mismatch the feature concerned stays 
 |------|----------|
 | `mvc3d_main.c` | `/dev/mvc3dhw`, vfm receiver/provider between the decoder and amvideo, picture timing, ordered put-back, sessions, module parameters, debugfs |
 | `mvc3d_fp.c` | HDMI frame packing on hdmitx21: mode set/timing probes, 3D VSIF and its keeper, video layer fixes; registered per session |
+| `mvc3d_half.c` | TAB/SBS full-eye input windows, pre-scaler placement, and shared VD1 scaling |
+| `mvc3d_packed.c` | normal-HDMI stereo UI placement for Void3D/TAB/SBS; Void3D marker buffer ownership |
 | `mvc3d_sys.c` | a frame packed session's display (HDMI mode and attribute, UI planes, video layer) set up and put back |
 | `mvc3d_pool.c` | the MVC decoder's work space and reference buffers kept below 2 GiB (its 31 bit DMA); probes per session |
 | `mvc3d.h` | shared declarations and the PS7718 dependency table |
@@ -26,6 +28,7 @@ top of `mvc3d.h` and checked at load; on a mismatch the feature concerned stays 
 
 | name | default | |
 |------|---------|--|
+| `output_mode` | `frame_packing` | `frame_packing`, `void3d`, `tab`, or `sbs`; changes require an idle session |
 | `fp_enable` | 0 | HDMI frame packing (`mvc3d-service.sh` loads with 1); checked at load, hooked per session |
 | `own_display` | 1 | a frame packed session's display is set up and put back by the helper (0: the player does it) |
 | `fp_vsif_len` | 5 | 3D VSIF length (5 = HDMI 1.4b PB1-PB5) |
@@ -50,3 +53,18 @@ make -C <kernel>/common O=<kout> ARCH=arm64 CC=clang LD=ld.lld CLANG_TRIPLE=aarc
 
 The .14 helper built that way is instruction for instruction the same as the one built from the 7.7.1.3 source
 that ran on the Cube (88 functions, 7849 instructions; only build path strings differ).
+
+## Normal-HDMI output layouts
+
+`mvc3d_packed.c` shares one session-owned OSD path for Void3D, TAB, and SBS.
+The compositor observer temporarily combines Android UI layers during these sessions and restores its previous setting afterward.
+MVC video remains on VD1/VD2. TAB/SBS use the vendor driver's `MODE_3D_OUT_TB`/`MODE_3D_OUT_LR` blend and scaling paths with `framepacking_support=0`.
+T7 combines both MVC eyes before the shared VD1 scaler. `mvc3d_half.c` supplies full-eye memory windows and source-space blend rectangles, then enables the shared scaler with the vendor-computed coefficients. The final VD1 rectangle covers the complete 1920×1080 output. VD2 remains on the existing preblend path.
+Two instruction guards disable the legacy non-frame-packed MVC line-skip patterns (VD1 `0x80`, VD2 `0x88`) before scaling.
+The three guarded hooks reuse `vd_mif_setting`, `vd_scaler_setting`, and `vd_blend_setting`; their temporary arguments exist only during the driver calls.
+The frame-packing-only height, position, and line-skip fixes do not apply to TAB/SBS.
+Both modes output 1920×1080: 1080-line source eyes use 24 Hz, and 720-line source eyes use 60 Hz.
+Void3D retains its 3840×2160 output and metadata marker.
+
+The APK and boot loader use the same selector. A mode cannot change during an active session.
+Normal-HDMI stereo output waits for the UI layout to become ready; a five-second timeout reports a session failure.

@@ -39,7 +39,7 @@ if not key.exists():
         '-keypass', 'android', '-alias', 'preview', '-keyalg', 'RSA', '-keysize', '2048',
         '-validity', '10000', '-dname', 'CN=3D Output Local Preview')
     key.chmod(0o600)
-apk = out / '3d-output-0.2-experimental.apk'
+apk = out / '3d-output-0.3-experimental.apk'
 run(tools / 'apksigner', 'sign', '--ks', key, '--ks-pass', 'pass:android',
     '--key-pass', 'pass:android', '--out', apk, out / 'aligned.apk')
 run(tools / 'apksigner', 'verify', '--verbose', apk)

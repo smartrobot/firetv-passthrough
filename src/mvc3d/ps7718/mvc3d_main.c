@@ -1116,7 +1116,7 @@ static struct vframe_s *sc2_peek(void *op_arg)
 
 	spin_lock_irqsave(&h->lock, flags);
 	vs_tick_locked(h, now);
-	s = h->prov_reg && (!h->void3d || mvc3d_void_ready()) ? due_locked(h, now) : NULL;
+	s = h->prov_reg && (!h->packed || mvc3d_packed_ready()) ? due_locked(h, now) : NULL;
 	if (s)
 		vf = s->vf;
 	spin_unlock_irqrestore(&h->lock, flags);
@@ -1133,7 +1133,7 @@ static struct vframe_s *sc2_get(void *op_arg)
 
 	spin_lock_irqsave(&h->lock, flags);
 	vs_tick_locked(h, now);
-	s = h->prov_reg && (!h->void3d || mvc3d_void_ready()) ? due_locked(h, now) : NULL;
+	s = h->prov_reg && (!h->packed || mvc3d_packed_ready()) ? due_locked(h, now) : NULL;
 	if (s) {
 		s64 late = (s64)(now - s->due_ns) / 1000;
 
@@ -1396,7 +1396,7 @@ static void hw_stop(struct sc2_dev *h)
 		if (bad)
 			schedule_delayed_work(&route_work, HZ);
 	}
-	if (h->void3d) mvc3d_void_quiesce();
+	if (h->packed) mvc3d_packed_quiesce();
 	bad += session_restore(h, fp);
 	h->fp = false;
 	pr_info("stop (in %llu, shown %llu, late drops %llu, client drops %llu)\n", h->pics_in,
@@ -1419,8 +1419,8 @@ static void hw_stop(struct sc2_dev *h)
 		mvc3d_ui3d_want(false);
 		mvc3d_fp_hooks(false);
 	}
-	if (h->void3d) mvc3d_void_stop();
-	h->void3d = false;
+	if (h->packed) mvc3d_packed_stop();
+	h->packed = false;
 	mvc3d_pool_hooks(false);
 	/*
 	 * a decoder still open (the client died before its amstream) keeps the pool until it goes
@@ -1435,6 +1435,8 @@ static int output_set(const char *value, const struct kernel_param *kp)
 	int mode, r = 0;
 	if (!strcmp(value, "frame_packing") || !strcmp(value, "frame_packing\n")) mode = 0;
 	else if (!strcmp(value, "void3d") || !strcmp(value, "void3d\n")) mode = 1;
+	else if (!strcmp(value, "tab") || !strcmp(value, "tab\n")) mode = MVC3D_TAB;
+	else if (!strcmp(value, "sbs") || !strcmp(value, "sbs\n")) mode = MVC3D_SBS;
 	else return -EINVAL;
 	if (!mvc3d_dev) { output_mode = mode; return 0; }
 	mutex_lock(&mvc3d_dev->mlock);
@@ -1443,20 +1445,33 @@ static int output_set(const char *value, const struct kernel_param *kp)
 	mutex_unlock(&mvc3d_dev->mlock);
 	return r;
 }
+int mvc3d_output_mode(void) { return READ_ONCE(output_mode); }
+bool mvc3d_output_half(void) { return mvc3d_output_mode() >= MVC3D_TAB; }
+const char *mvc3d_output_name(void)
+{
+	static const char *const names[] = { "frame_packing", "void3d", "tab", "sbs" };
+	return names[mvc3d_output_mode()];
+}
+u32 mvc3d_output_type(void)
+{
+	return MODE_3D_ENABLE | MODE_3D_FA |
+		(mvc3d_output_mode() == MVC3D_TAB ? 0x10000 :
+		 mvc3d_output_mode() == MVC3D_SBS ? 0x20000 : 0);
+}
 static int output_get(char *buffer, const struct kernel_param *kp)
 {
-	return scnprintf(buffer, PAGE_SIZE, "%s\n", READ_ONCE(output_mode) ? "void3d" : "frame_packing");
+	return scnprintf(buffer, PAGE_SIZE, "%s\n", mvc3d_output_name());
 }
 static const struct kernel_param_ops output_ops = { .set = output_set, .get = output_get };
 module_param_cb(output_mode, &output_ops, &output_mode, 0600);
-MODULE_PARM_DESC(output_mode, "frame_packing or void3d; applies to the next MVC session");
+MODULE_PARM_DESC(output_mode, "frame_packing, void3d, tab or sbs; applies to the next MVC session");
 
 static void output_fault_work(struct work_struct *work)
 {
 	struct sc2_dev *h = mvc3d_dev;
 	if (!h) return;
 	mutex_lock(&h->mlock);
-	if (h->started && h->void3d && mvc3d_void_error()) {
+	if (h->started && h->packed && READ_ONCE(h->output_error)) {
 		hw_stop(h);
 		wake_up(&h->wq_client);
 	}
@@ -1486,8 +1501,8 @@ static long ioc_start(struct sc2_dev *h, void __user *p)
 	fp = s.mode == MVC3D_HW_FP;
 	if (fp && !mvc3d_fp_ok)
 		return -ENODEV;
-	h->void3d = fp && READ_ONCE(output_mode);
-	if (h->void3d && (!mvc3d_own_display() ||
+	h->packed = fp && READ_ONCE(output_mode);
+	if (h->packed && (!mvc3d_own_display() ||
 	    !((s.width == 1920 && s.height == 1080) || (s.width == 1280 && s.height == 720))))
 		return -EINVAL;
 	/* (the last client's decoder, its process going: a moment for it) */
@@ -1503,8 +1518,8 @@ static long ioc_start(struct sc2_dev *h, void __user *p)
 	r = mvc3d_pool_hooks(true);
 	if (r)
 		return r;
-	if (h->void3d) {
-		r = mvc3d_void_prepare(s.width, s.height, s.reserved[1] & MVC3D_HW_F_UI3D);
+	if (h->packed) {
+		r = mvc3d_packed_prepare(s.width, s.height, s.reserved[1] & MVC3D_HW_F_UI3D);
 		if (r) goto fail_pool;
 	}
 	if (fp) {
@@ -1519,9 +1534,9 @@ static long ioc_start(struct sc2_dev *h, void __user *p)
 			if (r)
 				goto fail_hooks;
 			h->display = true;
-			if (h->void3d) {
-				r = mvc3d_fp_void_layout(s.width, s.height);
-				if (!r) r = mvc3d_void_wait();
+			if (h->packed) {
+				r = mvc3d_fp_packed_layout(s.width, s.height);
+				if (!r) r = mvc3d_packed_wait();
 				if (r) goto fail_display;
 			}
 			black(true);
@@ -1548,12 +1563,12 @@ static long ioc_start(struct sc2_dev *h, void __user *p)
 	h->right_first = false;
 	mvc3d_sysfs_write(MVC_PARAMS "drop_thread_hold", "0");
 	if (h->fp) {
-		mvc3d_sysfs_write(FP_PARAM, "1");
+		mvc3d_sysfs_write(FP_PARAM, mvc3d_output_half() ? "0" : "1");
 		/*
 		 * the VPP's frame packing of the views (as CoreELEC's Kodi: 3D on, frame
 		 * alternative)
 		 */
-		mvc3d_fp_3d_type(MODE_3D_ENABLE | MODE_3D_FA);
+		mvc3d_fp_3d_type(mvc3d_output_type());
 		mvc3d_fp_arm(true);
 	}
 	/* amvideo shows what it peeks: the time is ours */
@@ -1573,14 +1588,14 @@ static long ioc_start(struct sc2_dev *h, void __user *p)
 	s.stride = 0;
 	s.reserved[0] = MVC3D_HW_F_DIRECT;
 	/* the player draws its UI per eye when the UI spans both eyes */
-	s.reserved[1] = h->fp && h->display && (h->void3d ? (s.reserved[1] & MVC3D_HW_F_UI3D) : mvc3d_ui3d_active()) ? MVC3D_HW_F_UI3D : 0;
-	if (h->void3d) mvc3d_void_started();
-	pr_info("start %ux%u %s (direct)\n", s.width, s.height, h->void3d ? "Void3D" : h->fp ? "frame packed" : "2D");
+	s.reserved[1] = h->fp && h->display && (h->packed ? (s.reserved[1] & MVC3D_HW_F_UI3D) : mvc3d_ui3d_active()) ? MVC3D_HW_F_UI3D : 0;
+	if (h->packed) mvc3d_packed_started();
+	pr_info("start %ux%u %s (direct)\n", s.width, s.height, h->fp ? mvc3d_output_name() : "2D");
 	kick(h);
 	return copy_to_user(p, &s, sizeof(s)) ? -EFAULT : 0;
 
 fail_display:
-	if (h->void3d) mvc3d_void_quiesce();
+	if (h->packed) mvc3d_packed_quiesce();
 	if (h->display) {
 		mvc3d_display_give_back();
 		h->display = false;
@@ -1591,8 +1606,8 @@ fail_hooks:
 		mvc3d_fp_hooks(false);
 	}
 fail_pool:
-	if (h->void3d) mvc3d_void_stop();
-	h->void3d = false;
+	if (h->packed) mvc3d_packed_stop();
+	h->packed = false;
 	mvc3d_pool_hooks(false);
 	black(false);
 	return r;
@@ -1859,8 +1874,8 @@ static int stats_show(struct seq_file *m, void *v)
 		mode = "stopped";
 	else if (!h->fp)
 		mode = "2D";
-	else if (h->void3d)
-		mode = mvc3d_void_ready() ? "Void3D ready" : "Void3D pending stereo UI";
+	else if (h->packed)
+		mode = mvc3d_packed_ready() ? mvc3d_output_name() : "packed output pending stereo UI";
 	else
 		mode = h->right_first ? "frame packed (right eye first)" : "frame packed";
 	seq_printf(m, "mvc3d %s: client %s, %s, decoder %s, route %s, last stop: %d not put back\n",
@@ -1977,7 +1992,7 @@ static void __exit sc2_exit(void)
 {
 	struct sc2_dev *h = mvc3d_dev;
 
-	mvc3d_void_quiesce();
+	mvc3d_packed_quiesce();
 	cancel_work_sync(&output_fault_job);
 	mvc3d_fp_exit();
 	mvc3d_pool_exit();

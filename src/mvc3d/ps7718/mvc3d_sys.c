@@ -137,7 +137,7 @@ static struct {
 	bool taken;
 	char mode[32], attr[32], vgo[8], dis[8], fps[8], dve[8], osd[3][8];
 	char target[32], background[64];
-	bool void3d;
+	bool packed;
 	int osd_on[3]; /* the plane's enable (osd_status), -1: not read */
 } disp;
 
@@ -243,7 +243,7 @@ static int display_restore(void)
 	if (disp.dve[0] && !mvc3d_kparam("aml_media", "dolby_vision_enable", NULL, v, sizeof(v)) &&
 	    strcmp(v, disp.dve))
 		bad += !!mvc3d_kparam("aml_media", "dolby_vision_enable", disp.dve, NULL, 0);
-	if (disp.void3d && disp.background[0])
+	if (disp.packed && disp.background[0])
 		bad += !!mvc3d_sys_write("class/video/video_background", disp.background);
 	disp.taken = false;
 	mvc3d_sys_read(SYS_MODE, v, sizeof(v));
@@ -283,10 +283,10 @@ int mvc3d_display_take(void)
 	pr_info("display before: mode %s attr %s video_global_output %s disable_video %s framepacking_support %s dolby_vision_enable %s osd %s %s %s (on %d %d %d)\n",
 		disp.mode, disp.attr, disp.vgo, disp.dis, disp.fps, disp.dve, disp.osd[0],
 		disp.osd[1], disp.osd[2], disp.osd_on[0], disp.osd_on[1], disp.osd_on[2]);
-	disp.void3d = mvc3d_dev && mvc3d_dev->void3d;
-	strscpy(disp.target, disp.void3d ? (mvc3d_void_eye_height() == 720 ? "2160p60hz" : "2160p24hz") : FP_MODE, sizeof(disp.target));
+	disp.packed = mvc3d_dev && mvc3d_dev->packed;
+	strscpy(disp.target, mvc3d_output_half() ? (mvc3d_packed_eye_height() == 720 ? "1080p60hz" : "1080p24hz") : disp.packed ? (mvc3d_packed_eye_height() == 720 ? "2160p60hz" : "2160p24hz") : FP_MODE, sizeof(disp.target));
 	disp.background[0] = 0;
-	if (disp.void3d) {
+	if (disp.packed) {
 		char raw[96];
 		unsigned int channel, no_channel;
 		if (mvc3d_sys_read("class/video/video_background", raw, sizeof(raw)) ||
@@ -301,7 +301,7 @@ int mvc3d_display_take(void)
 	mode_change_via(disp.mode, disp.target);
 	mvc3d_fp_arm(true);
 	msleep(1000);
-	if (disp.void3d) {
+	if (disp.packed) {
 		r = mvc3d_sys_write(SYS_ATTR, "444,8bit");
 		if (!r) r = mvc3d_sys_write("class/video/video_background", "17858688 17858688");
 		if (r) goto failed;
@@ -313,13 +313,13 @@ int mvc3d_display_take(void)
 		msleep(1000);
 		if (i >= 2) {
 			char observed_mode[32];
-			if (disp.void3d) {
+			if (disp.packed) {
 				if (!mvc3d_sys_read(SYS_MODE, observed_mode, sizeof(observed_mode)) &&
 				    !strcmp(observed_mode, disp.target)) break;
 			} else if (READ_ONCE(mvc3d_fp_on)) break;
 		}
 	}
-	if (!disp.void3d && !READ_ONCE(mvc3d_fp_on)) {
+	if (!disp.packed && !READ_ONCE(mvc3d_fp_on)) {
 		pr_warn("display: frame packing did not come on\n");
 		display_restore();
 		r = -EIO;
@@ -329,7 +329,7 @@ int mvc3d_display_take(void)
 	 * The UI: over both eyes for a player that draws it per eye (ui_3d: the frame packing hooks
 	 * stretch its planes), else off (HWC frames no longer switch the planes on). The video layer on.
 	 */
-	if (!disp.void3d && !mvc3d_ui3d_active())
+	if (!disp.packed && !mvc3d_ui3d_active())
 		for (i = 0; i < 3; i++)
 			osd_set(i, "1", "1");
 	mvc3d_sys_write(SYS_DISABLE, "0");
@@ -340,10 +340,10 @@ int mvc3d_display_take(void)
 		mvc3d_sys_read(SYS_MODE, v, sizeof(v));
 		mvc3d_sys_read(SYS_ATTR, a, sizeof(a));
 		pr_info("display %s: mode %s attr %s, UI %s\n",
-			disp.void3d ? "Void3D" : "frame packed", v, a,
-			disp.void3d ? "managed by Void3D" : mvc3d_ui3d_active() ? "over both eyes" : "hidden");
+			mvc3d_output_name(), v, a,
+			disp.packed ? "managed by packed output" : mvc3d_ui3d_active() ? "over both eyes" : "hidden");
 	}
-	if (disp.void3d) {
+	if (disp.packed) {
 		char mode[32], attr[32];
 		if (mvc3d_sys_read(SYS_MODE, mode, sizeof(mode)) || strcmp(mode, disp.target) ||
 		    mvc3d_sys_read(SYS_ATTR, attr, sizeof(attr)) || strcmp(attr, "444,8bit")) {
@@ -353,7 +353,7 @@ int mvc3d_display_take(void)
 	}
 	goto out;
 failed:
-	if (disp.void3d) mvc3d_void_quiesce();
+	if (disp.packed) mvc3d_packed_quiesce();
 	display_restore();
 
 out:

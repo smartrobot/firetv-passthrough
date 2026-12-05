@@ -38,7 +38,7 @@ if [ "$FEL_PROFILE" = ps7718 ]; then
  OUTPUT_MODE=frame_packing
  if [ -f "$OWNER/mvc3d-output-mode" ]; then
   OUTPUT_MODE=$(cat "$OWNER/mvc3d-output-mode")
-  case "$OUTPUT_MODE" in frame_packing|void3d) ;; *) fail OUTPUT_MODE_INVALID ;; esac
+  case "$OUTPUT_MODE" in frame_packing|void3d|tab|sbs) ;; *) fail OUTPUT_MODE_INVALID ;; esac
  fi
  insmod "$KO" fp_enable=1 own_display=1 output_mode="$OUTPUT_MODE" || fail 'LOAD_FAILED: inspect kernel log; no forced load attempted'
 else

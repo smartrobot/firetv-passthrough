@@ -20,7 +20,19 @@ import java.util.concurrent.TimeUnit;
 
 /** Global MVC output selection; the kernel applies it at the next session start. */
 public final class MainActivity extends Activity {
-    private static final int FP = 101, VOID = 102;
+    private static final String[] MODES = { "frame_packing", "void3d", "tab", "sbs" };
+    private static final String[] LABELS = { "HDMI frame packing", "Void3D", "Top-and-bottom (TAB)", "Side-by-side (SBS)" };
+    private static final String[] DETAILS = {
+        "For a display with HDMI 3D support.",
+        "Two full-resolution eyes and metadata in a normal 4K frame.",
+        "Half-height eyes stacked in a normal 1080p frame.",
+        "Half-width eyes beside each other in a normal 1080p frame."
+    };
+    private static int modeIndex(String value) {
+        for (int i = 0; i < MODES.length; i++) if (MODES[i].equals(value)) return i;
+        return -1;
+    }
+    private static String modeLabel(String value) { return LABELS[modeIndex(value)]; }
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private SharedPreferences preferences;
     private RadioGroup choices;
@@ -41,21 +53,21 @@ public final class MainActivity extends Activity {
         content.addView(text("Choose how this Cube should send 3D video to your display.", 17, 0xffc2d5db));
         choices = new RadioGroup(this);
         choices.setPadding(0, dp(12), 0, dp(8));
-        choices.addView(option(FP, "HDMI frame packing", "For a display with HDMI 3D support."));
-        choices.addView(option(VOID, "Void3D", "Two full-resolution eyes and metadata in a normal 4K frame."));
+        for (int i = 0; i < MODES.length; i++) choices.addView(option(101 + i, LABELS[i], DETAILS[i]));
         content.addView(choices);
         String mode = preferences.getString("requested_mode", "");
-        if ("frame_packing".equals(mode)) choices.check(FP);
-        else if ("void3d".equals(mode)) choices.check(VOID);
+        if (modeIndex(mode) >= 0) choices.check(101 + modeIndex(mode));
         saved = text(savedLabel(mode), 16, 0xffa2e4d2);
         content.addView(saved);
         LinearLayout actions = new LinearLayout(this);
         save = new Button(this);
         save.setText("Apply selection");
         save.setEnabled(choices.getCheckedRadioButtonId() != -1);
-        choices.setOnCheckedChangeListener((group, id) -> save.setEnabled(id == FP || id == VOID));
+        choices.setOnCheckedChangeListener((group, id) -> save.setEnabled(id >= 101 && id < 101 + MODES.length));
         save.setOnClickListener(v -> {
-            String value = choices.getCheckedRadioButtonId() == VOID ? "void3d" : "frame_packing";
+            int index = choices.getCheckedRadioButtonId() - 101;
+            if (index < 0 || index >= MODES.length) return;
+            String value = MODES[index];
             runHelper(value);
         });
         actions.addView(save);
@@ -69,7 +81,7 @@ public final class MainActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(status);
         setContentView(scroll);
-        choices.getChildAt(mode.equals("void3d") ? 1 : 0).requestFocus();
+        choices.getChildAt(Math.max(0, modeIndex(mode))).requestFocus();
         checkHelper();
     }
 
@@ -93,16 +105,15 @@ public final class MainActivity extends Activity {
     }
 
     private static String savedLabel(String mode) {
-        if ("frame_packing".equals(mode)) return "Requested: HDMI frame packing";
-        if ("void3d".equals(mode)) return "Requested: Void3D";
+        if (modeIndex(mode) >= 0) return "Requested: " + modeLabel(mode);
         return "No output preference saved.";
     }
 
     private void checkHelper() { runHelper(null); }
 
     private void runHelper(String requested) {
-        // Only these two constants can enter the root command.
-        if (requested != null && !"void3d".equals(requested) && !"frame_packing".equals(requested)) return;
+        // Only the listed mode constants can enter the root command.
+        if (requested != null && modeIndex(requested) < 0) return;
         check.setEnabled(false);
         save.setEnabled(false);
         choices.setEnabled(false);
@@ -133,11 +144,11 @@ public final class MainActivity extends Activity {
                         result = "Magisk did not grant root access. No output change was confirmed.";
                     } else if (process.exitValue() == 0) {
                     String value = response.replace("CONTROL_READY\n", "").replace("SELECTION_WRITTEN\n", "").trim();
-                    if (!"void3d".equals(value) && !"frame_packing".equals(value)) {
+                    if (modeIndex(value) < 0) {
                         result = "The helper returned an invalid selection. Output state could not be verified.";
                     } else {
                         selected = value;
-                        result = "Selected: " + ("void3d".equals(value) ? "Void3D" : "HDMI frame packing") +
+                        result = "Selected: " + modeLabel(value) +
                             "\nTakes effect when an MVC 3D playback session starts.";
                     }
                 } else if (process.exitValue() == 11) {
@@ -166,8 +177,8 @@ public final class MainActivity extends Activity {
                 if (!isDestroyed()) {
                     if (actual != null) {
                         preferences.edit().putString("requested_mode", actual).apply();
-                        choices.check("void3d".equals(actual) ? VOID : FP);
-                        saved.setText("Current selection: " + ("void3d".equals(actual) ? "Void3D" : "HDMI frame packing"));
+                        choices.check(101 + modeIndex(actual));
+                        saved.setText("Current selection: " + modeLabel(actual));
                     }
                     status.setText(message);
                     check.setEnabled(true);

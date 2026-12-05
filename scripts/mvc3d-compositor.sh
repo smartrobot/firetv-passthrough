@@ -34,7 +34,7 @@ mvc_compositor_run() {
         mode=$(cat /sys/module/mvc3d/parameters/output_mode) || return 1
         session=$(dd if=/dev/mvc3dhw bs=64 count=1 2>/dev/null) || return 1
         case "$mode:$session" in
-            void3d:armed=1*)
+            void3d:armed=1*|tab:armed=1*|sbs:armed=1*)
                 if [ ! -e "$MVC_COMPOSITOR_WAS" ]; then
                     mvc_compositor_take || { echo APPLY_FAILED > "$MVC_COMPOSITOR_STATUS"; return 1; }
                     echo ACTIVE > "$MVC_COMPOSITOR_STATUS"

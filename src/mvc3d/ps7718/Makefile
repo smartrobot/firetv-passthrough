@@ -2,8 +2,11 @@
 # mvc3d: out-of-tree module for the Fire TV Cube 3rd gen (Fire OS 7.7.1.8 PS7718, 5.4.125-ab35).
 # See README.md for the build.
 obj-m += mvc3d.o
-mvc3d-y := mvc3d_main.o mvc3d_fp.o mvc3d_pool.o mvc3d_sys.o mvc3d_ui.o mvc3d_void.o
+mvc3d-y := mvc3d_main.o mvc3d_fp.o mvc3d_pool.o mvc3d_sys.o mvc3d_ui.o mvc3d_packed.o mvc3d_half.o
 # mvc3d_ui.c: the framebuffer OSD driver's frame info (osd/osd.h, osd/osd_sync.h)
 CFLAGS_mvc3d_ui.o += -I$(srctree)/drivers/amlogic/media
 
-CFLAGS_mvc3d_void.o += -I$(srctree)/drivers/amlogic/media
+CFLAGS_mvc3d_packed.o += -I$(srctree)/drivers/amlogic/media
+
+# The vendor video header pulls in the old mman.h constant-expression warning.
+CFLAGS_mvc3d_half.o += -I$(srctree)/drivers/amlogic/media -Wno-division-by-zero

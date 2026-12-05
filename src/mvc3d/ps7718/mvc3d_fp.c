@@ -322,7 +322,7 @@ static void fp_keep_fn(struct work_struct *w)
 
 	if (atomic_read(&fp_keep_stop))
 		return;
-	if (mvc3d_dev && READ_ONCE(mvc3d_dev->started) && mvc3d_dev->fp && (READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_void_on)) &&
+	if (mvc3d_dev && READ_ONCE(mvc3d_dev->started) && mvc3d_dev->fp && (READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_packed_on)) &&
 	    READ_ONCE(mvc3d_dev->shown))
 		fp_3d_type_keep();
 	if (READ_ONCE(mvc3d_fp_on) && p_infoframe_send && p_infoframe_rawget) {
@@ -666,7 +666,7 @@ static void fp_work_fn(struct work_struct *w)
 		int a[4] = { 0, 0, READ_ONCE(fp_win_w) - 1, READ_ONCE(fp_win_h) - 1 };
 		char v[12];
 
-		if (!READ_ONCE(mvc3d_void_on))
+		if (!READ_ONCE(mvc3d_packed_on))
 			fp_vsif_send();
 		snprintf(v, sizeof(v), "%d", READ_ONCE(fp_win_w));
 		mvc3d_kparam("aml_media", "framepacking_width", v, NULL, 0);
@@ -688,7 +688,7 @@ static void fp_work_fn(struct work_struct *w)
 }
 
 /* Reuse the VPP's two-eye placement without installing HDMI 3D timing hooks. */
-int mvc3d_fp_void_layout(unsigned int width, unsigned int height)
+int mvc3d_fp_packed_layout(unsigned int width, unsigned int height)
 {
 	struct void3d_layout layout;
 	int r;
@@ -698,8 +698,15 @@ int mvc3d_fp_void_layout(unsigned int width, unsigned int height)
 		return -EINVAL;
 	fp_base_w = width;
 	fp_base_h = height;
-	fp_win_w = width;
-	fp_win_h = layout.stack_height;
+	fp_win_w = mvc3d_output_half() ? 1920 : width;
+	fp_win_h = mvc3d_output_half() ? 1080 : layout.stack_height;
+	if (mvc3d_output_half()) {
+		window[0] = window[1] = 0;
+		window[2] = fp_win_w - 1;
+		window[3] = fp_win_h - 1;
+		p_set_video_window_ext(0, window);
+		return 0;
+	}
 	snprintf(v, sizeof(v), "%u", width);
 	r = mvc3d_kparam("aml_media", "framepacking_width", v, NULL, 0);
 	if (r) return r;
@@ -777,7 +784,7 @@ static int win_pre(struct kprobe *p, struct pt_regs *regs)
 {
 	int *a = (int *)regs->regs[1];
 
-	if (!(READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_void_on)) || !a)
+	if (!(READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_packed_on)) || !a)
 		return 0;
 	a[0] = 0;
 	a[1] = 0;
@@ -839,7 +846,7 @@ static int vftype_pre(struct kprobe *p, struct pt_regs *regs)
 {
 	u32 type = *(u32 *)((u8 *)regs->regs[19] + 12);
 
-	if ((READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_void_on)) && (type & VIDTYPE_MVC)) {
+	if ((READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_packed_on)) && (type & VIDTYPE_MVC)) {
 		regs->regs[13] = type;
 		vftype_fixed++;
 	}
@@ -851,7 +858,7 @@ static int vsf_pre(struct kprobe *p, struct pt_regs *regs)
 	/*
 	 * only our MVC pictures reach the 3D path while frame packing is on (w24 = process_3d_type)
 	 */
-	if ((READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_void_on)) && (regs->regs[24] & 0x21) == 0x21) {
+	if (!mvc3d_output_half() && (READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_packed_on)) && (regs->regs[24] & 0x21) == 0x21) {
 		regs->regs[10] = (u32)regs->regs[10] >> 1;
 		vsf_fixed++;
 	}
@@ -860,7 +867,7 @@ static int vsf_pre(struct kprobe *p, struct pt_regs *regs)
 
 static int psel_pre(struct kprobe *p, struct pt_regs *regs)
 {
-	if ((READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_void_on)) && (regs->regs[8] & 3)) {
+	if ((READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_packed_on)) && (regs->regs[8] & 3)) {
 		regs->regs[8] = 0;
 		psel_fixed++;
 	}
@@ -869,7 +876,7 @@ static int psel_pre(struct kprobe *p, struct pt_regs *regs)
 
 static int vdpos_pre(struct kprobe *p, struct pt_regs *regs)
 {
-	if ((READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_void_on)) && (regs->regs[0] & 0x821) == 0x821) {
+	if (!mvc3d_output_half() && (READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_packed_on)) && (regs->regs[0] & 0x821) == 0x821) {
 		regs->regs[15] |= 0x800;
 		vdpos_fixed++;
 	}
@@ -878,7 +885,7 @@ static int vdpos_pre(struct kprobe *p, struct pt_regs *regs)
 
 static int vskip_pre(struct kprobe *p, struct pt_regs *regs)
 {
-	if ((READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_void_on)) && (u32)regs->regs[9] > (u32)regs->regs[10] &&
+	if (!mvc3d_output_half() && (READ_ONCE(mvc3d_fp_on) || READ_ONCE(mvc3d_packed_on)) && (u32)regs->regs[9] > (u32)regs->regs[10] &&
 	    (u32)regs->regs[9] <= (u32)READ_ONCE(fp_win_h)) {
 		regs->regs[10] = regs->regs[9];
 		vskip_fixed++;
@@ -1075,7 +1082,7 @@ int mvc3d_fp_hooks(bool on)
 	mutex_lock(&fp_hooks_lock);
 	if (on) {
 		if (fp_hooks_users++ == 0) {
-			if (!READ_ONCE(mvc3d_void_on)) {
+			if (!READ_ONCE(mvc3d_packed_on)) {
 			fmtpara_probe_on = hook_krp(&fmtpara_probe, "mode set (fmtpara)");
 			tvic_probe_on = fmtpara_probe_on && hook_krp(&tvic_probe, "mode set (timing)");
 			if (!tvic_probe_on) {
@@ -1097,7 +1104,7 @@ int mvc3d_fp_hooks(bool on)
 			psel_probe_on = psel_found && hook_kp(&psel_probe, "psel");
 			vdpos_probe_on = vdpos_found && hook_kp(&vdpos_probe, "vdpos");
 			vskip_probe_on = vskip_found && hook_kp(&vskip_probe, "vskip");
-			if (READ_ONCE(mvc3d_void_on) &&
+			if (READ_ONCE(mvc3d_packed_on) &&
 			    !(win_probe_on && vftype_probe_on && vsf_probe_on && psel_probe_on &&
 			      vdpos_probe_on && vskip_probe_on)) {
 				fp_hooks_remove();
@@ -1105,7 +1112,7 @@ int mvc3d_fp_hooks(bool on)
 				r = -ENODEV;
 				goto out;
 			}
-			if (!READ_ONCE(mvc3d_void_on))
+			if (!READ_ONCE(mvc3d_packed_on))
 			mvc3d_ui3d_hooks(true, READ_ONCE(fp_base_h), READ_ONCE(fp_win_h));
 			atomic_set(&fp_keep_stop, 0);
 			mod_delayed_work(system_wq, &fp_keep_work, msecs_to_jiffies(1000));
@@ -1279,12 +1286,12 @@ static void fp_3d_type_keep(void)
 {
 	int t = mvc3d_fp_3d_type_get();
 
-	if (t < 0 || (t & 0xff) == (MODE_3D_ENABLE | MODE_3D_FA))
+	if (t < 0 || (t & 0x300ff) == mvc3d_output_type())
 		return;
 	fp_3d_reasserts++;
 	if (fp_3d_reasserts <= 20)
 		pr_info("3D type was %#x: set again\n", t);
-	mvc3d_fp_3d_type(MODE_3D_ENABLE | MODE_3D_FA);
+	mvc3d_fp_3d_type(mvc3d_output_type());
 }
 
 void mvc3d_fp_session_start(void)

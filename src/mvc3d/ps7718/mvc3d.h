@@ -117,7 +117,13 @@
 #include <linux/amlogic/media/vout/vinfo.h>
 #include <linux/amlogic/media/vout/hdmi_tx21/hdmi_tx_module.h>
 
-#define MVC3D_MODULE_VERSION "2026.12.04.2-gazelle-void3d"
+#define MVC3D_MODULE_VERSION "2026.12.04.6-gazelle-output3d"
+
+enum mvc3d_output_mode { MVC3D_FRAME_PACKING, MVC3D_VOID3D, MVC3D_TAB, MVC3D_SBS };
+int mvc3d_output_mode(void);
+const char *mvc3d_output_name(void);
+u32 mvc3d_output_type(void);
+bool mvc3d_output_half(void);
 
 #ifndef MODE_3D_ENABLE
 #define MODE_3D_ENABLE 0x00000001
@@ -150,7 +156,7 @@ struct sc2_dev {
 	struct dentry *dbg;
 
 	struct file *owner;
-	bool started, prov_reg, routed, fp, void3d;
+	bool started, prov_reg, routed, fp, packed;
 	bool display; /* this session set up the display (own_display): put back at its stop */
 	u32 seq, gen;
 	struct slot slots[NSLOT];
@@ -217,18 +223,20 @@ bool mvc3d_ui3d_ready(void);
 bool mvc3d_ui3d_active(void);
 u64 mvc3d_ui3d_stretched(void);
 
-/* Void3D session: the same decoder/provider, ordinary 4K HDMI and an OSD marker. */
-extern bool mvc3d_void_on;
-int mvc3d_void_prepare(unsigned int width, unsigned int height, bool ui);
-int mvc3d_void_wait(void);
-bool mvc3d_void_ready(void);
-void mvc3d_void_started(void);
-void mvc3d_void_stop(void);
-void mvc3d_void_quiesce(void);
-int mvc3d_void_error(void);
-unsigned int mvc3d_void_eye_height(void);
+/* Normal-HDMI stereo output: shared decoder/provider and UI placement. */
+int mvc3d_half_prepare(unsigned int width, unsigned int height);
+void mvc3d_half_stop(void);
+extern bool mvc3d_packed_on;
+int mvc3d_packed_prepare(unsigned int width, unsigned int height, bool ui);
+int mvc3d_packed_wait(void);
+bool mvc3d_packed_ready(void);
+void mvc3d_packed_started(void);
+void mvc3d_packed_stop(void);
+void mvc3d_packed_quiesce(void);
+int mvc3d_packed_error(void);
+unsigned int mvc3d_packed_eye_height(void);
 void mvc3d_output_fault(int error);
-int mvc3d_fp_void_layout(unsigned int width, unsigned int height);
+int mvc3d_fp_packed_layout(unsigned int width, unsigned int height);
 
 /* mvc3d_pool.c */
 void mvc3d_pool_init(void);
