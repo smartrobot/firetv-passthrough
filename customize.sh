@@ -28,6 +28,16 @@ if [ -f "$old" ] && [ -f "$MODPATH/config.sh" ]; then
         [ -z "$v" ] || sed -i "s/^$k=.*/$k=$v/" "$MODPATH/config.sh" || abort "Cannot keep the settings."
     done
 fi
+# ... and the MVC 3D output format that players and the 3D Output app chose (scripts/mvc3d-compositor.sh saves it)
+old=${old%/*}/mvc3d-output-mode
+if [ -f "$old" ]; then
+    case "$(cat "$old")" in
+        frame_packing|void3d|tab|sbs)
+            { cp "$old" "$MODPATH/mvc3d-output-mode" && chmod 600 "$MODPATH/mvc3d-output-mode"; } ||
+                abort "Cannot keep the 3D output format."
+            ;;
+    esac
+fi
 # MVC 3D (off by default; the Action button switches it): the SELinux types and rules for its device nodes,
 # applied by Magisk early in boot - a live policy change right after boot can crash system_server
 # (scripts/mvc3d-access.sh).

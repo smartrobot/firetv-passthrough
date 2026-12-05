@@ -108,6 +108,21 @@ flock() { return 0; }
         self.assertEqual((self.module/'config.sh').read_text(),
                          'ENABLE_FEL=0\nENABLE_MVC3D=1\nENABLE_MVC3D_APP_DECODER=0\n')
 
+    def test_update_keeps_mvc3d_output_format(self):
+        (self.module/'config.sh').write_text('ENABLE_FEL=1\nENABLE_MVC3D=0\nENABLE_MVC3D_APP_DECODER=1\n')
+        old = self.adb/'modules/firetv_passthrough'
+        old.mkdir(parents=True)
+        (old/'config.sh').write_text('ENABLE_FEL=1\nENABLE_MVC3D=1\nENABLE_MVC3D_APP_DECODER=1\n')
+        (old/'mvc3d-output-mode').write_text('sbs\n')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.module/'mvc3d-output-mode').read_text(), 'sbs\n')
+        (self.module/'mvc3d-output-mode').unlink()
+        (old/'mvc3d-output-mode').write_text('$(reboot)\n')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.module/'mvc3d-output-mode').exists())
+
     def test_action_switches_mvc3d_off(self):
         (self.module/'action.sh').write_bytes((ROOT/'action.sh').read_bytes())
         (self.module/'config.sh').write_text('ENABLE_FEL=1\nENABLE_MVC3D=1\nENABLE_MVC3D_APP_DECODER=1\n')

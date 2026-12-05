@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.6-3d.1 (experimental, smartrobot fork)
+
+Builds on 0.2.6. Audio passthrough and Dolby Vision FEL are unchanged. Blu-ray 3D (MVC) is still off by default and still requires Fire TV Cube 3 firmware PS7718.5826N.
+
+- Adds three MVC 3D output formats for displays without HDMI 3D input. **Void3D** sends both full-resolution eyes and a metadata marker in a normal 2160p frame. **Half top-and-bottom (TAB)** and **half side-by-side (SBS)** send both eyes in a normal 1080p frame, at half resolution per eye. HDMI frame packing stays the default.
+- Adds the **3D Output** app (separate APK) to choose the format. It needs no root access or Magisk prompt.
+- Lets players read and change the output format through `/dev/mvc3dhw` without root, as ioctls or as text. See the Output format section of `docs/MVC3D-INTERFACE.md`. The module keeps the selection across reboots.
+- Frame packing runs the same sequence as in 0.2.6. Since the Void3D work, a frame-packed session could stop if the HDMI mode write reported an error; that check now applies only to the new formats.
+
 ## 0.2.6 (experimental)
 
 - Adds optional Blu-ray 3D MVC frame packing on Fire TV Cube 3 firmware PS7718.5826N, contributed by en6ads. MVC is off by default. The module’s **Action** button in Magisk toggles it and updates preserve the setting. Audio passthrough and Dolby Vision FEL/MEL work with MVC off.

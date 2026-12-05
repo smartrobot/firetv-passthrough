@@ -33,17 +33,18 @@ fi
 # until a session starts.
 # a node left by an earlier unload (its minor may differ now): ueventd creates it again
 [ -c /dev/mvc3dhw ] && rm -f /dev/mvc3dhw
-stop_requested && fail DISABLED
+# the 3D output format kept by scripts/mvc3d-compositor.sh (PS7718 helpers have the parameter)
+OUTPUT_MODE=
 if [ "$FEL_PROFILE" = ps7718 ]; then
  OUTPUT_MODE=frame_packing
  if [ -f "$OWNER/mvc3d-output-mode" ]; then
   OUTPUT_MODE=$(cat "$OWNER/mvc3d-output-mode")
   case "$OUTPUT_MODE" in frame_packing|void3d|tab|sbs) ;; *) fail OUTPUT_MODE_INVALID ;; esac
  fi
- insmod "$KO" fp_enable=1 own_display=1 output_mode="$OUTPUT_MODE" || fail 'LOAD_FAILED: inspect kernel log; no forced load attempted'
-else
- insmod "$KO" fp_enable=1 own_display=1 || fail 'LOAD_FAILED: inspect kernel log; no forced load attempted'
+ OUTPUT_MODE=output_mode=$OUTPUT_MODE
 fi
+stop_requested && fail DISABLED
+insmod "$KO" fp_enable=1 own_display=1 $OUTPUT_MODE || fail 'LOAD_FAILED: inspect kernel log; no forced load attempted'
 # Android creates the device node asynchronously after misc_register returns.
 i=0
 while [ ! -c /dev/mvc3dhw ] && [ "$i" -lt 50 ]; do
