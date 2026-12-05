@@ -41,8 +41,31 @@ and the picture is held black meanwhile: the HDMI driver's video mute, on a path
 mode change until the session's first picture is shown, and from the stop until the 2D mode is back. The display
 never shows the frames in between; the signal and its 3D VSIF are not interrupted by it.
 
-`read()` returns one status line, `armed=N on=N started=N ui3d=N`. Writing `arm` arms frame packing (and
+`read()` returns one status line, `armed=N on=N started=N ui3d=N output=<name>`. Writing `arm` arms frame packing (and
 registers the HDMI probes) until that file is closed, for players that set the HDMI mode themselves.
+
+## Output format
+
+A `MVC3D_HW_FP` session sends its two eyes in the device's output format, one setting for every player:
+
+| name | `MVC3D_HW_OUTPUT_*` | HDMI output |
+|------|---------------------|-------------|
+| `frame_packing` | `FRAME_PACKING` (0) | HDMI 3D frame packing (the default) |
+| `void3d` | `VOID3D` (1) | both full eyes and a metadata marker in a normal 2160p frame |
+| `tab` | `TAB` (2) | half-height eyes, top and bottom, in a normal 1080p frame |
+| `sbs` | `SBS` (3) | half-width eyes, side by side, in a normal 1080p frame |
+
+Any app may read or change it on any file of `/dev/mvc3dhw`, without root and without owning a session:
+
+- Native: `MVC3D_HW_GET_OUTPUT` / `MVC3D_HW_SET_OUTPUT` (`__u32`, one of `MVC3D_HW_OUTPUT_*`).
+- Java (no ioctl): write `output=<name>` (a trailing newline is allowed); `read()` gives the current value at
+  the end of the status line. `android.system.Os.open`/`write`/`read` give the errno directly.
+
+A change applies to the next session. It is refused with `EBUSY` while a session is started or frame packing is
+armed, and with `EINVAL` for an unknown value (a helper older than this interface also answers the write with
+`EINVAL` and leaves `output=` out of its status line). The module saves the value for the next boot
+(`mvc3d-output-mode` in its directory), so a player that changes it for one film should put the user's value back
+afterwards. The 3D Output app is a plain client of this interface.
 
 Menus and subtitles (1080p frame packing): the frame is 1920x2205 (left eye lines 0-1079, 45 blank lines,
 right eye 1125-2204) while Android still composes its UI at 1920x1080. A player that draws its UI once per eye,

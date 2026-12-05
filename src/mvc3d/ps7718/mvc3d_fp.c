@@ -1286,7 +1286,7 @@ static void fp_3d_type_keep(void)
 {
 	int t = mvc3d_fp_3d_type_get();
 
-	if (t < 0 || (t & 0x300ff) == mvc3d_output_type())
+	if (t < 0 || (t & MVC3D_TYPE_MASK) == mvc3d_output_type())
 		return;
 	fp_3d_reasserts++;
 	if (fp_3d_reasserts <= 20)

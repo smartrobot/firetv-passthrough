@@ -44,6 +44,12 @@ static int half_scale_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
 	regs->regs[1] = (unsigned long)&c->setting;
 	return 0;
 }
+/* Both eyes keep preblend start 0: each describes one full eye in source space.
+ * The second eye (id 1) is offset only through its postblend start (x for SBS,
+ * y for TAB), still in source space; that is where this driver takes VD2's place
+ * in the combined pre-scaler canvas. VD1's postblend covers the whole output.
+ * Confirmed on PS7718 hardware: both eyes are placed correctly in TAB and SBS
+ * with 1080p and 720p sources. */
 static int half_blend_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
 	struct blend_setting_s *s = (void *)ri->data;

@@ -12,14 +12,18 @@ import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import java.io.FileDescriptor;
+import java.io.InterruptedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
 /** Global MVC output selection; the kernel applies it at the next session start. */
 public final class MainActivity extends Activity {
+    private static final String DEVICE = "/dev/mvc3dhw";
     private static final String[] MODES = { "frame_packing", "void3d", "tab", "sbs" };
     private static final String[] LABELS = { "HDMI frame packing", "Void3D", "Top-and-bottom (TAB)", "Side-by-side (SBS)" };
     private static final String[] DETAILS = {
@@ -111,66 +115,66 @@ public final class MainActivity extends Activity {
 
     private void checkHelper() { runHelper(null); }
 
+    /** "output=<name>" from the helper's status line; null from a helper without output control. */
+    static String outputOf(String status) {
+        for (String field : status.trim().split(" ")) if (field.startsWith("output=")) return field.substring(7);
+        return null;
+    }
+
+    static String errorMessage(int errno, boolean writing) {
+        if (errno == OsConstants.ENOENT || errno == OsConstants.ENODEV)
+            return "The MVC 3D helper is not loaded. Turn on MVC 3D in Magisk \u2192 Modules \u2192 Fire TV AV, then restart.";
+        if (errno == OsConstants.EACCES || errno == OsConstants.EPERM)
+            return "This app cannot open the MVC 3D helper. Restart the Cube so the module can set up its access.";
+        if (errno == OsConstants.EBUSY)
+            return "3D playback is active. Stop playback, then try again.";
+        if (writing && errno == OsConstants.EINVAL)
+            return "The installed helper does not support changing the output from apps. Update the Fire TV AV module.";
+        return "Output control failed (" + OsConstants.errnoName(errno) + "). Check the current selection.";
+    }
+
     private void runHelper(String requested) {
-        // Only the listed mode constants can enter the root command.
+        // Only the listed mode names are sent to the helper.
         if (requested != null && modeIndex(requested) < 0) return;
         check.setEnabled(false);
         save.setEnabled(false);
         choices.setEnabled(false);
-        status.setText("Checking output control… Allow Magisk access if prompted on the TV.");
+        status.setText("Checking output control\u2026");
         worker.execute(() -> {
             String result;
             String selected = null;
-            Process process = null;
+            FileDescriptor fd = null;
+            boolean writing = false;
             try {
-                String command = "test \"$(id -u)\" = 0 || exit 10; " +
-                    "printf 'CONTROL_READY\\n'; test -d /sys/module/mvc3d || exit 11; " +
-                    "test -f /sys/module/mvc3d/parameters/output_mode || exit 14; ";
+                // The module opens this device to apps (its own SELinux type, mode 0666): no root needed.
+                fd = Os.open(DEVICE, OsConstants.O_RDWR, 0);
                 if (requested != null) {
-                    command += "printf '%s\\n' '" + requested + "' > /sys/module/mvc3d/parameters/output_mode || exit 12; " +
-                        "test \"$(cat /sys/module/mvc3d/parameters/output_mode)\" = '" + requested + "' || exit 15; " +
-                        "printf 'SELECTION_WRITTEN\\n'; test -d /data/adb/modules/firetv_passthrough || exit 13; " +
-                        "umask 077; printf '%s\\n' '" + requested + "' > /data/adb/modules/firetv_passthrough/mvc3d-output-mode.tmp || exit 13; " +
-                        "mv /data/adb/modules/firetv_passthrough/mvc3d-output-mode.tmp /data/adb/modules/firetv_passthrough/mvc3d-output-mode || exit 13; ";
+                    writing = true;
+                    byte[] command = ("output=" + requested + "\n").getBytes(StandardCharsets.US_ASCII);
+                    Os.write(fd, command, 0, command.length);
+                    writing = false;
                 }
-                command += "cat /sys/module/mvc3d/parameters/output_mode";
-                process = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
-                if (!process.waitFor(25, TimeUnit.SECONDS)) {
-                    process.destroyForcibly();
-                    result = "The request timed out. Check the current selection before trying again.";
+                byte[] buffer = new byte[256];
+                int n = Os.read(fd, buffer, 0, buffer.length);
+                String value = outputOf(new String(buffer, 0, Math.max(n, 0), StandardCharsets.US_ASCII));
+                if (value == null) {
+                    result = "The installed helper does not support output selection. Update the Fire TV AV module.";
+                } else if (modeIndex(value) < 0) {
+                    result = "The helper returned an unknown selection. Output state could not be verified.";
+                } else if (requested != null && !requested.equals(value)) {
+                    selected = value;
+                    result = "The helper kept " + modeLabel(value) + ". Check the current selection.";
                 } else {
-                    String response = readSmall(process.getInputStream());
-                    if (!response.startsWith("CONTROL_READY\n")) {
-                        result = "Magisk did not grant root access. No output change was confirmed.";
-                    } else if (process.exitValue() == 0) {
-                    String value = response.replace("CONTROL_READY\n", "").replace("SELECTION_WRITTEN\n", "").trim();
-                    if (modeIndex(value) < 0) {
-                        result = "The helper returned an invalid selection. Output state could not be verified.";
-                    } else {
-                        selected = value;
-                        result = "Selected: " + modeLabel(value) +
-                            "\nTakes effect when an MVC 3D playback session starts.";
-                    }
-                } else if (process.exitValue() == 11) {
-                    result = "The MVC helper is not loaded.";
-                } else if (process.exitValue() == 12) {
-                    result = "The kernel refused the change. Stop 3D playback, then try again.";
-                } else if (process.exitValue() == 13) {
-                    result = response.contains("SELECTION_WRITTEN\n")
-                        ? "The live selection changed, but saving the preference failed."
-                        : "The request failed before a selection change could be verified.";
-                } else if (process.exitValue() == 14) {
-                    result = "The installed helper does not support output selection.";
-                } else if (process.exitValue() == 15) {
-                    result = "The kernel selection did not match the request. Check the current selection.";
-                } else {
-                    result = "Output control failed. Check the current selection.";
+                    selected = value;
+                    result = "Selected: " + modeLabel(value) +
+                        "\nTakes effect when an MVC 3D playback session starts. The module keeps it after a restart.";
                 }
-                }
-            } catch (Exception error) {
-                result = "Could not reach output control. Check Magisk access and the current selection.";
+            } catch (ErrnoException error) {
+                result = errorMessage(error.errno, writing);
+            } catch (InterruptedIOException | RuntimeException error) {
+                result = "Output control failed. Check the current selection.";
             } finally {
-                if (process != null) process.destroy();
+                if (fd != null) try { Os.close(fd); } catch (ErrnoException ignored) { }
             }
             final String message = result, actual = selected;
             runOnUiThread(() -> {
@@ -187,14 +191,6 @@ public final class MainActivity extends Activity {
                 }
             });
         });
-    }
-
-    private static String readSmall(InputStream stream) throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] data = new byte[256];
-        int n;
-        while (out.size() < 1024 && (n = stream.read(data, 0, Math.min(data.length, 1024 - out.size()))) != -1) out.write(data, 0, n);
-        return out.toString("UTF-8");
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }

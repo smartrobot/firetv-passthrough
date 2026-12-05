@@ -1430,33 +1430,58 @@ static void hw_stop(struct sc2_dev *h)
 
 /* A session snapshots this global output choice; changes while playing are refused. */
 static int output_mode;
-static int output_set(const char *value, const struct kernel_param *kp)
+static const char *const output_names[] = { "frame_packing", "void3d", "tab", "sbs" };
+
+/* (any caller: the module parameter, a write or an ioctl on the device) */
+static int output_change(int mode)
 {
-	int mode, r = 0;
-	if (!strcmp(value, "frame_packing") || !strcmp(value, "frame_packing\n")) mode = 0;
-	else if (!strcmp(value, "void3d") || !strcmp(value, "void3d\n")) mode = 1;
-	else if (!strcmp(value, "tab") || !strcmp(value, "tab\n")) mode = MVC3D_TAB;
-	else if (!strcmp(value, "sbs") || !strcmp(value, "sbs\n")) mode = MVC3D_SBS;
-	else return -EINVAL;
+	int r = 0;
+
+	BUILD_BUG_ON(MVC3D_FRAME_PACKING != MVC3D_HW_OUTPUT_FRAME_PACKING || MVC3D_VOID3D != MVC3D_HW_OUTPUT_VOID3D ||
+		     MVC3D_TAB != MVC3D_HW_OUTPUT_TAB || MVC3D_SBS != MVC3D_HW_OUTPUT_SBS);
+	if (mode < 0 || (unsigned int)mode >= ARRAY_SIZE(output_names))
+		return -EINVAL;
 	if (!mvc3d_dev) { output_mode = mode; return 0; }
 	mutex_lock(&mvc3d_dev->mlock);
 	if (mvc3d_dev->started || mvc3d_dev->routed || mvc3d_fp_armed) r = -EBUSY;
 	else WRITE_ONCE(output_mode, mode);
 	mutex_unlock(&mvc3d_dev->mlock);
+	if (!r) pr_info("output: %s\n", output_names[mode]);
 	return r;
+}
+/* a name, optionally with one trailing newline */
+static int output_parse(const char *value)
+{
+	/* (sysfs_streq would do, but PS7718 exports neither it nor __sysfs_match_string) */
+	size_t len = strlen(value);
+	unsigned int i;
+
+	if (len && value[len - 1] == '\n')
+		len--;
+	for (i = 0; i < ARRAY_SIZE(output_names); i++)
+		if (strlen(output_names[i]) == len && !strncmp(value, output_names[i], len))
+			return i;
+	return -EINVAL;
+}
+static int output_set(const char *value, const struct kernel_param *kp)
+{
+	int mode = output_parse(value);
+
+	return mode < 0 ? mode : output_change(mode);
 }
 int mvc3d_output_mode(void) { return READ_ONCE(output_mode); }
 bool mvc3d_output_half(void) { return mvc3d_output_mode() >= MVC3D_TAB; }
 const char *mvc3d_output_name(void)
 {
-	static const char *const names[] = { "frame_packing", "void3d", "tab", "sbs" };
-	return names[mvc3d_output_mode()];
+	return output_names[mvc3d_output_mode()];
 }
 u32 mvc3d_output_type(void)
 {
+	/* the values tested on PS7718 hardware */
+	BUILD_BUG_ON(MODE_3D_OUT_TB != 0x10000 || MODE_3D_OUT_LR != 0x20000);
 	return MODE_3D_ENABLE | MODE_3D_FA |
-		(mvc3d_output_mode() == MVC3D_TAB ? 0x10000 :
-		 mvc3d_output_mode() == MVC3D_SBS ? 0x20000 : 0);
+		(mvc3d_output_mode() == MVC3D_TAB ? MODE_3D_OUT_TB :
+		 mvc3d_output_mode() == MVC3D_SBS ? MODE_3D_OUT_LR : 0);
 }
 static int output_get(char *buffer, const struct kernel_param *kp)
 {
@@ -1707,6 +1732,16 @@ static long hw_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 	unsigned long flags;
 	long r;
 
+	/* the output format is the device's, not a session's: no ownership needed */
+	if (cmd == MVC3D_HW_GET_OUTPUT)
+		return put_user((u32)mvc3d_output_mode(), (u32 __user *)p);
+	if (cmd == MVC3D_HW_SET_OUTPUT) {
+		u32 mode;
+
+		if (get_user(mode, (u32 __user *)p))
+			return -EFAULT;
+		return mode >= ARRAY_SIZE(output_names) ? -EINVAL : output_change(mode);
+	}
 	if (cmd == MVC3D_HW_START) {
 		mutex_lock(&h->mlock);
 		if (!h->owner)
@@ -1782,8 +1817,9 @@ static int hw_open(struct inode *inode, struct file *f)
 /*
  * The player, before its film (no ioctl from Java): write "arm" on a file of this device = frame
  * packing wanted until the film's MVC3D_HW_STOP or the file's close, so the mode set the player
- * does now (before the decoder opens) is already the frame packed one. read: "armed=N on=N
- * started=N ui3d=N\n", on = the HDMI output is frame packed, started = the hardware decoder runs (not:
+ * does now (before the decoder opens) is already the frame packed one. write "output=<name>": the
+ * next session's output format (see MVC3D_HW_SET_OUTPUT). read: "armed=N on=N started=N ui3d=N
+ * output=<name>\n", on = the HDMI output is frame packed, started = the hardware decoder runs (not:
  * the player has no 3D, it gives the mode back), ui3d = the session shows the Android UI over both eyes.
  */
 static struct file *fp_armer;
@@ -1791,11 +1827,20 @@ static struct file *fp_armer;
 static ssize_t hw_write(struct file *f, const char __user *u, size_t n, loff_t *pos)
 {
 	struct sc2_dev *h = mvc3d_dev;
-	char c[8] = "";
+	char c[32] = "";
 	int r = n;
 
 	if (copy_from_user(c, u, min(n, sizeof(c) - 1)))
 		return -EFAULT;
+	/* "output=<name>": the next session's output format (Java players and the 3D Output app) */
+	if (!strncmp(c, "output=", 7)) {
+		if (n >= sizeof(c))
+			return -EINVAL;
+		r = output_parse(c + 7);
+		if (r >= 0)
+			r = output_change(r);
+		return r < 0 ? r : n;
+	}
 	if (strncmp(c, "arm", 3))
 		return -EINVAL;
 	if (!mvc3d_fp_ok)
@@ -1816,13 +1861,17 @@ static ssize_t hw_write(struct file *f, const char __user *u, size_t n, loff_t *
 
 static ssize_t hw_read(struct file *f, char __user *u, size_t n, loff_t *pos)
 {
-	char c[64];
+	char c[96];
 	loff_t at = 0; /* always the whole line: a status */
-	/* ui3d=1: the Android UI spans both eyes (rows 0-529 left eye, 551-1080 right eye) */
-	int len = scnprintf(c, sizeof(c), "armed=%d on=%d started=%d ui3d=%d\n",
+	/*
+	 * ui3d=1: the Android UI spans both eyes (rows 0-529 left eye, 551-1080 right eye);
+	 * output: the next session's output format
+	 */
+	int len = scnprintf(c, sizeof(c), "armed=%d on=%d started=%d ui3d=%d output=%s\n",
 			    READ_ONCE(mvc3d_fp_armed), READ_ONCE(mvc3d_fp_on),
 			    READ_ONCE(mvc3d_dev->started),
-			    READ_ONCE(mvc3d_dev->started) && mvc3d_dev->display && mvc3d_ui3d_active());
+			    READ_ONCE(mvc3d_dev->started) && mvc3d_dev->display && mvc3d_ui3d_active(),
+			    mvc3d_output_name());
 
 	return simple_read_from_buffer(u, n, &at, c, len);
 }

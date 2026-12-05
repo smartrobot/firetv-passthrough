@@ -117,7 +117,7 @@
 #include <linux/amlogic/media/vout/vinfo.h>
 #include <linux/amlogic/media/vout/hdmi_tx21/hdmi_tx_module.h>
 
-#define MVC3D_MODULE_VERSION "2026.12.04.6-gazelle-output3d"
+#define MVC3D_MODULE_VERSION "2026.12.04.7-gazelle-output3d"
 
 enum mvc3d_output_mode { MVC3D_FRAME_PACKING, MVC3D_VOID3D, MVC3D_TAB, MVC3D_SBS };
 int mvc3d_output_mode(void);
@@ -129,6 +129,12 @@ bool mvc3d_output_half(void);
 #define MODE_3D_ENABLE 0x00000001
 #define MODE_3D_FA 0x00000020
 #endif
+#ifndef MODE_3D_OUT_TB
+#define MODE_3D_OUT_TB 0x00010000
+#define MODE_3D_OUT_LR 0x00020000
+#endif
+/* the 3D type bits this module sets and keeps */
+#define MVC3D_TYPE_MASK (0xff | MODE_3D_OUT_TB | MODE_3D_OUT_LR)
 
 /* physical top of the low DMA pool: below it bit 31 of an address is 0 */
 #define POOL_TOP 0x80000000UL

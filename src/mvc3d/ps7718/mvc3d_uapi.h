@@ -94,5 +94,19 @@ struct mvc3d_hw_present {
 #define MVC3D_HW_EYES_LEFT_FIRST	0
 #define MVC3D_HW_EYES_RIGHT_FIRST	1
 #define MVC3D_HW_SET_EYES	_IOW(MVC3D_IOC_MAGIC, 0x27, __u32)
+/*
+ * The output format of the next MVC3D_HW_FP session, global to the device (not to a file or player).
+ * Any file of the device may read or change it; no session ownership is needed. SET: EBUSY while a
+ * session is started or frame packing is armed (the change waits for an idle helper), EINVAL for an
+ * unknown value. The module's boot loader keeps the last value across restarts.
+ * The same is available as text: write "output=<name>" (frame_packing, void3d, tab, sbs) on a file of
+ * the device; read gives it as "output=<name>" at the end of the status line.
+ */
+#define MVC3D_HW_OUTPUT_FRAME_PACKING	0	/* HDMI 3D frame packing */
+#define MVC3D_HW_OUTPUT_VOID3D		1	/* both full eyes and a metadata marker in 2160p */
+#define MVC3D_HW_OUTPUT_TAB		2	/* half-height eyes, top and bottom, 1080p */
+#define MVC3D_HW_OUTPUT_SBS		3	/* half-width eyes, side by side, 1080p */
+#define MVC3D_HW_GET_OUTPUT	_IOR(MVC3D_IOC_MAGIC, 0x28, __u32)
+#define MVC3D_HW_SET_OUTPUT	_IOW(MVC3D_IOC_MAGIC, 0x29, __u32)
 
 #endif /* _UAPI_MVC3D_H */

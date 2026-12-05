@@ -22,9 +22,27 @@ mvc_compositor_take() {
     printf '%s\n' "$saved" > "$MVC_COMPOSITOR_WAS" || return 1
     mvc_compositor_set 1
 }
+# Apps change the output format through /dev/mvc3dhw without root. This root loop keeps the
+# helper's current value in the file the boot loader passes to insmod (video/mvc3d-service.sh).
+mvc_output_save() {
+    case "$1" in frame_packing|void3d|tab|sbs) ;; *) return 1 ;; esac
+    { printf '%s\n' "$1" > "$MVC_OUTPUT_FILE.tmp" && mv "$MVC_OUTPUT_FILE.tmp" "$MVC_OUTPUT_FILE"; } 2>/dev/null ||
+        { rm -f "$MVC_OUTPUT_FILE.tmp"; return 1; }
+}
+mvc_output_keep() {
+    [ "$1" != "$MVC_OUTPUT_SAVED" ] || return 0
+    # tried once per change: a failure is not repeated every 100 ms
+    MVC_OUTPUT_SAVED=$1
+    if mvc_output_save "$1"; then echo SAVED > "$MVC_OUTPUT_STATUS"
+    else echo SAVE_FAILED > "$MVC_OUTPUT_STATUS"; fi
+}
 mvc_compositor_run() {
     MVC_COMPOSITOR_WAS=/dev/firetv_mvc3d_compositor.was
     MVC_COMPOSITOR_STATUS="$1/mvc3d-compositor-status.txt"
+    MVC_OUTPUT_FILE="${1%/*}/mvc3d-output-mode"
+    MVC_OUTPUT_STATUS="$1/mvc3d-output-status.txt"
+    # (no file: the boot loader's default)
+    MVC_OUTPUT_SAVED=$(cat "$MVC_OUTPUT_FILE" 2>/dev/null) || MVC_OUTPUT_SAVED=frame_packing
     umask 077
     mvc_compositor_restore || { echo RESTORE_FAILED > "$MVC_COMPOSITOR_STATUS"; return 1; }
     trap 'mvc_compositor_restore || echo RESTORE_FAILED > "$MVC_COMPOSITOR_STATUS"' EXIT
@@ -32,6 +50,7 @@ mvc_compositor_run() {
     echo IDLE > "$MVC_COMPOSITOR_STATUS"
     while [ -d /sys/module/mvc3d ]; do
         mode=$(cat /sys/module/mvc3d/parameters/output_mode) || return 1
+        mvc_output_keep "$mode"
         session=$(dd if=/dev/mvc3dhw bs=64 count=1 2>/dev/null) || return 1
         case "$mode:$session" in
             void3d:armed=1*|tab:armed=1*|sbs:armed=1*)
