@@ -34,7 +34,16 @@ fi
 # a node left by an earlier unload (its minor may differ now): ueventd creates it again
 [ -c /dev/mvc3dhw ] && rm -f /dev/mvc3dhw
 stop_requested && fail DISABLED
-insmod "$KO" fp_enable=1 own_display=1 || fail 'LOAD_FAILED: inspect kernel log; no forced load attempted'
+if [ "$FEL_PROFILE" = ps7718 ]; then
+ OUTPUT_MODE=frame_packing
+ if [ -f "$OWNER/mvc3d-output-mode" ]; then
+  OUTPUT_MODE=$(cat "$OWNER/mvc3d-output-mode")
+  case "$OUTPUT_MODE" in frame_packing|void3d) ;; *) fail OUTPUT_MODE_INVALID ;; esac
+ fi
+ insmod "$KO" fp_enable=1 own_display=1 output_mode="$OUTPUT_MODE" || fail 'LOAD_FAILED: inspect kernel log; no forced load attempted'
+else
+ insmod "$KO" fp_enable=1 own_display=1 || fail 'LOAD_FAILED: inspect kernel log; no forced load attempted'
+fi
 # Android creates the device node asynchronously after misc_register returns.
 i=0
 while [ ! -c /dev/mvc3dhw ] && [ "$i" -lt 50 ]; do
@@ -61,3 +70,6 @@ fi
 status "READY: $(cat /sys/module/mvc3d/version), shared MVC 3D interface"
 # No rmmod on shutdown or app exit. Switched off with the Action button while idle, the helper is
 # unloaded and the decoder input put back (action.sh); else a reboot removes it.
+if [ "$FEL_PROFILE" = ps7718 ] && [ -e /sys/module/mvc3d/parameters/output_mode ]; then
+ exec sh "$OWNER/scripts/mvc3d-compositor.sh" --run "$M"
+fi

@@ -117,7 +117,7 @@
 #include <linux/amlogic/media/vout/vinfo.h>
 #include <linux/amlogic/media/vout/hdmi_tx21/hdmi_tx_module.h>
 
-#define MVC3D_MODULE_VERSION "2026.11.28.26-gazelle"
+#define MVC3D_MODULE_VERSION "2026.12.04.2-gazelle-void3d"
 
 #ifndef MODE_3D_ENABLE
 #define MODE_3D_ENABLE 0x00000001
@@ -150,7 +150,7 @@ struct sc2_dev {
 	struct dentry *dbg;
 
 	struct file *owner;
-	bool started, prov_reg, routed, fp;
+	bool started, prov_reg, routed, fp, void3d;
 	bool display; /* this session set up the display (own_display): put back at its stop */
 	u32 seq, gen;
 	struct slot slots[NSLOT];
@@ -175,6 +175,7 @@ struct sc2_dev {
 	 */
 	char was_view_mode[8], was_drop_hold[8], was_fps[8], was_freerun[8];
 	int was_3d_type; /* -1: not read */
+	int output_error; /* observable failure until the next START */
 	int restore_errors; /* the last stop: what could not be put back (stats) */
 	bool route_lost; /* the default vfm map could not be put back: retried */
 	bool right_first; /* this session's base view is the right eye (MVC3D_HW_SET_EYES) */
@@ -215,6 +216,19 @@ void mvc3d_ui3d_want(bool want);
 bool mvc3d_ui3d_ready(void);
 bool mvc3d_ui3d_active(void);
 u64 mvc3d_ui3d_stretched(void);
+
+/* Void3D session: the same decoder/provider, ordinary 4K HDMI and an OSD marker. */
+extern bool mvc3d_void_on;
+int mvc3d_void_prepare(unsigned int width, unsigned int height, bool ui);
+int mvc3d_void_wait(void);
+bool mvc3d_void_ready(void);
+void mvc3d_void_started(void);
+void mvc3d_void_stop(void);
+void mvc3d_void_quiesce(void);
+int mvc3d_void_error(void);
+unsigned int mvc3d_void_eye_height(void);
+void mvc3d_output_fault(int error);
+int mvc3d_fp_void_layout(unsigned int width, unsigned int height);
 
 /* mvc3d_pool.c */
 void mvc3d_pool_init(void);

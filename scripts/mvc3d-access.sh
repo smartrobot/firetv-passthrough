@@ -18,6 +18,13 @@ mvc3d_policy_rules() {
     echo "type firetv_mvc3d_device file_type"
     echo "typeattribute firetv_mvc3d_device mlstrustedobject"
     echo "allow appdomain firetv_mvc3d_device chr_file { read write open getattr ioctl }"
+    # Void3D's kernel worker opens the OSD driver's existing framebuffer allocation.
+    case "$(getprop ro.product.device):$(getprop ro.build.display.id)" in
+        gazelle:PS7718.*)
+            echo "allow kernel graphics_device dir search"
+            echo "allow kernel graphics_device chr_file { open read getattr }"
+            ;;
+    esac
     [ -n "$1" ] || return 0
     echo "type $MVC3D_DECODER_TYPE dev_type"
     echo "typeattribute $MVC3D_DECODER_TYPE mlstrustedobject"
@@ -39,7 +46,7 @@ mvc3d_boot_rules() {
     [ "$ENABLE_MVC3D_APP_DECODER" = 0 ] ||
         t=$(ls -Z /dev/amstream_vbuf 2>/dev/null | sed -n 's/^[^:]*:[^:]*:\([^:]*\):.*/\1/p')
     mvc3d_policy_rules "$t" > "$1/sepolicy.rule" || return 1
-    stock=$(grep "^allow " "$1/sepolicy.rule" | grep -v "^allow appdomain " | grep -c .)
+    stock=$(grep "^allow " "$1/sepolicy.rule" | grep -v "^allow appdomain " | grep -v "^allow kernel graphics_device " | grep -c .)
     if [ -n "$t" ] && [ "$stock" -lt 1 ]; then
         mvc3d_policy_rules > "$1/sepolicy.rule" || return 1
         echo "MVC 3D: no stock rules found for the decoder input; the loader applies them after boot."
